@@ -10,7 +10,7 @@ See [capability status](CAPABILITIES.md), [architecture](ARCHITECTURE.md), and [
 
 ### Native
 
-Use Go 1.27.3 or the version specified in [go.mod](go.mod).
+Use Go 1.27.4 or the version specified in [go.mod](go.mod).
 
 ```sh
 git clone https://github.com/alexiscastel/garmin-mcp.git

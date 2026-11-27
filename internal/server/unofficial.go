@@ -2,12 +2,15 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/re3turn/garmin-mcp/internal/garmin"
 )
 
 // Tools for data the Personal API doesn't have, read from the unofficial
@@ -54,6 +57,19 @@ func (s *Server) addUnofficialTools(server *mcp.Server) {
 	s.addUnofficialHealthTools(server)
 	s.addUnofficialPlanTools(server)
 	s.addUnofficialGearTools(server)
+	addTool(server, &mcp.Tool{
+		Name:        "garmin_preview_workout",
+		InputSchema: json.RawMessage(workoutPreviewSchema),
+		Title:       "Preview structured workout",
+		Description: "Validate a running or cycling workout and preview the payload for the unofficial Garmin Connect workout service. Runs locally without account access or changes.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)},
+	}, func(_ context.Context, draft garmin.WorkoutDraft) (any, error) {
+		payload, err := draft.MarshalPayload()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"payload": payload}, nil
+	})
 }
 
 func unofficialTool(name, title, description string) *mcp.Tool {
@@ -238,3 +254,52 @@ func (s *Server) addUnofficialGearTools(server *mcp.Server) {
 	noInputTool(server, "garmin_get_gear", "Get gear",
 		"Gear tracked in Garmin Connect, such as shoes and bikes.", c.Gear)
 }
+
+// The SDK cannot infer a schema for recursive Go types. Keep the repeat schema
+// bounded to one level, matching the workout payload validator.
+const workoutPreviewSchema = `{
+  "type": "object",
+  "required": ["name", "sport", "steps"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {"type": "string", "minLength": 1, "maxLength": 100},
+    "sport": {"type": "string", "enum": ["running", "cycling"]},
+    "description": {"type": "string"},
+    "steps": {"type": "array", "minItems": 1, "maxItems": 100, "items": {
+      "oneOf": [
+        {"$ref": "#/$defs/executable"},
+        {
+          "type": "object",
+          "required": ["kind", "iterations", "steps"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {"const": "repeat"},
+            "description": {"type": "string"},
+            "iterations": {"type": "integer", "minimum": 2, "maximum": 99},
+            "steps": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"$ref": "#/$defs/executable"}}
+          }
+        }
+      ]
+    }}
+  },
+  "$defs": {
+    "executable": {
+      "type": "object",
+      "required": ["kind", "duration"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"type": "string", "enum": ["warmup", "cooldown", "interval", "recovery", "rest"]},
+        "description": {"type": "string"},
+        "duration": {
+          "type": "object",
+          "required": ["unit"],
+          "additionalProperties": false,
+          "properties": {
+            "unit": {"type": "string", "enum": ["seconds", "minutes", "meters", "kilometers", "miles", "yards", "open"]},
+            "value": {"type": "number", "minimum": 0}
+          }
+        }
+      }
+    }
+  }
+}`

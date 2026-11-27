@@ -70,7 +70,7 @@ func TestUnofficialToolsAreAddedOnlyWhenAsked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := 26 + unofficialToolCount; len(list.Tools) != want {
+	if want := 26 + unofficialToolCount + 1; len(list.Tools) != want {
 		t.Errorf("tools = %d, want %d", len(list.Tools), want)
 	}
 	required := map[string]string{"garmin_get_training_plan": "plan_id", "garmin_get_workout": "workout_id"}
@@ -105,7 +105,7 @@ func TestRemoteServesTheUnofficialTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := 25 + unofficialToolCount; len(list.Tools) != want {
+	if want := 25 + unofficialToolCount + 1; len(list.Tools) != want {
 		t.Errorf("tools = %d, want %d", len(list.Tools), want)
 	}
 }
@@ -171,5 +171,28 @@ func TestUnofficialBadInputsAreToolErrors(t *testing.T) {
 	}
 	if len(*requests) != 0 {
 		t.Errorf("Garmin received %v", *requests)
+	}
+}
+
+func TestPreviewWorkoutDoesNotReachGarmin(t *testing.T) {
+	session, _ := connectUnofficial(t, false, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("preview unexpectedly requested %s", r.URL)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "garmin_preview_workout",
+		Arguments: map[string]any{
+			"name":  "Easy spin",
+			"sport": "cycling",
+			"steps": []any{
+				map[string]any{"kind": "interval", "duration": map[string]any{"unit": "minutes", "value": 25}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError || !strings.Contains(fmt.Sprint(result.StructuredContent), "Easy spin") {
+		t.Fatalf("unexpected preview: %+v", result)
 	}
 }

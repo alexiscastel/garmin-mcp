@@ -21,6 +21,8 @@ Keep the `.secrets` directory private. The token file is readable by the unprivi
 
 If a trusted proxy terminates TLS on your build network, run `docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t garmin-mcp:local .` using your approved CA bundle.
 
+Before the V2 branch is merged, clone with `git clone --branch feature/garmin-mcp-v2 https://github.com/alexiscastel/garmin-mcp.git` for side-by-side testing.
+
 ## Migrate an existing CasaOS deployment
 
 1. Leave the existing CasaOS container and data volume in place. Clone this fork into a separate directory and complete the token setup above.
@@ -47,11 +49,14 @@ Example Caddy site for bearer-capable clients, using a hostname you own:
 
 ```caddyfile
 garmin.example.net {
-    @mcp path /mcp
-    reverse_proxy @mcp 127.0.0.1:8491 {
-        flush_interval -1
+    handle /mcp {
+        reverse_proxy 127.0.0.1:8491 {
+            flush_interval -1
+        }
     }
-    respond 404
+    handle {
+        respond 404
+    }
 }
 ```
 

@@ -1,3 +1,7 @@
 /garmin-mcp
 /garmin-mcp.exe
 /dist/
+
+# Local deployment settings and credentials
+.env
+.secrets/

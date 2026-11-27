@@ -34,7 +34,7 @@ func TestExitCodes(t *testing.T) {
 		{[]string{"auth", "--http"}, 2},
 		{[]string{"--http", "--allowed-host", "https://proxy.example"}, 2},
 		{[]string{"--http", "--allowed-host", "--", "serve"}, 2},
-		{[]string{"--http", "--unofficial"}, 2},
+		{[]string{"--http", "--host", "0.0.0.0"}, 2},
 		{[]string{"--allow-unofficial-over-http"}, 2},
 		{[]string{"--unofficial", "--allow-unofficial-over-http"}, 2},
 		{[]string{"--http", "--allow-unofficial-over-http"}, 2},
@@ -64,7 +64,7 @@ func TestServeHTTPFailsWhenThePortIsTaken(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer taken.Close()
-	if code := serveHTTP(context.Background(), taken.Addr().String(), nil); code != 1 {
+	if code := serveHTTP(context.Background(), taken.Addr().String(), nil, ""); code != 1 {
 		t.Errorf("exit code = %d, want 1", code)
 	}
 }
@@ -80,7 +80,7 @@ func TestRunHTTPStopsAtOnceWithAClientConnected(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan error, 1)
 	go func() {
-		stopped <- runHTTP(ctx, listener, server.NewRemote(garmin.NewClient(), "test"), nil, 10*time.Second)
+		stopped <- runHTTP(ctx, listener, server.NewRemote(garmin.NewClient(), "test"), nil, 10*time.Second, "")
 	}()
 
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(context.Background(),

@@ -74,7 +74,7 @@ func signIn(ctx context.Context) int {
 		return 1
 	}
 	fmt.Printf("Signed in to Garmin Connect. Tokens saved encrypted to %s.\n", path)
-	fmt.Println("Start the server with --unofficial to use them.")
+	fmt.Println("Start the server with garmin-mcp serve to use them.")
 	return 0
 }
 
@@ -103,7 +103,7 @@ func promptEnded(ctx context.Context, err error) (int, bool) {
 // runs, since the token file is read whenever no usable token is in memory.
 func warnIfNotSignedIn() {
 	if err := garmin.CheckConnectSignIn(); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning (--unofficial): %v The other tools work as usual.\n", err)
+		fmt.Fprintf(os.Stderr, "Garmin Connect: %v Local preview tools remain available.\n", err)
 	}
 }
 

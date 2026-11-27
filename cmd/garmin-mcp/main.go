@@ -32,19 +32,18 @@ import (
 var version = ""
 
 const usage = `Usage:
-  garmin-mcp [serve]       serve over stdio (default)
+  garmin-mcp [serve]                  serve over stdio with Garmin Connect tools
   garmin-mcp [serve] --http [--host 127.0.0.1] [--port 8491] [--allowed-host NAME]...
-                           serve streamable HTTP at /mcp (no authentication)
-  garmin-mcp auth          save a Garmin Personal API key
-  garmin-mcp auth --check  report whether the saved key works
+                                      serve Streamable HTTP at /mcp
+  garmin-mcp [serve] --no-unofficial   serve only Personal API tools
+  garmin-mcp [serve] --read-only       disable workout mutations
+  garmin-mcp auth [--check]            sign in to Garmin Connect or check saved sign-in
+  garmin-mcp auth --official [--check] save or check a Personal API key
+  garmin-mcp doctor [--read-only]   check settings, state, and Garmin sign-in
   garmin-mcp --version
 
-Unofficial Garmin Connect API (data the Personal API doesn't have; can break without notice):
-  garmin-mcp auth --unofficial          sign in with your Garmin email and password
-  garmin-mcp auth --unofficial --check  report whether the saved sign-in works
-  garmin-mcp [serve] --unofficial       also serve the unofficial API's tools
-  garmin-mcp [serve] --http --unofficial --allow-unofficial-over-http
-                           the same over HTTP, which has no authentication
+Set GARMIN_MCP_HTTP_TOKEN_FILE to a file with an MCP bearer token for HTTP.
+HTTP without a token is available only on loopback addresses.
 `
 
 // hostList collects a flag that may be repeated.
@@ -73,8 +72,11 @@ func run(args []string) int {
 	port := flags.Int("port", 8491, "with --http: port to listen on")
 	var allowedHosts hostList
 	flags.Var(&allowedHosts, "allowed-host", "with --http: another Host header to accept, such as a reverse proxy's hostname (repeatable)")
-	unofficial := flags.Bool("unofficial", false, "with serve: add the unofficial Garmin Connect API's tools; with auth: sign in to it")
-	unofficialOverHTTP := flags.Bool("allow-unofficial-over-http", false, "with --http --unofficial: serve the unofficial tools over HTTP anyway")
+	unofficial := flags.Bool("unofficial", true, "enable Garmin Connect tools for serve or select Garmin Connect for auth (default)")
+	noUnofficial := flags.Bool("no-unofficial", false, "serve only the Garmin Personal API tools")
+	official := flags.Bool("official", false, "with auth: select the Garmin Personal API key workflow")
+	readOnly := flags.Bool("read-only", false, "disable workout mutation tools")
+	unofficialOverHTTP := flags.Bool("allow-unofficial-over-http", false, "legacy --http --unofficial flag (remote authentication still applies)")
 	positional, err := parseInterspersed(flags, args)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -123,39 +125,68 @@ func run(args []string) int {
 			return 2
 		}
 	}
-	if *unofficialOverHTTP && (!*useHTTP || !*unofficial) {
-		fmt.Fprintf(os.Stderr, "--allow-unofficial-over-http needs --http and --unofficial\n\n%s", usage)
+	unofficialSet := false
+	flags.Visit(func(f *flag.Flag) {
+		unofficialSet = unofficialSet || f.Name == "unofficial"
+	})
+	if (*official && command != "auth") || (*noUnofficial && command == "auth") ||
+		(*official && unofficialSet) || (*noUnofficial && unofficialSet) {
+		fmt.Fprintln(os.Stderr, "--official selects Personal API authentication and --no-unofficial selects Personal API serving. Use one backend selector.")
 		return 2
 	}
-	// The Connect tokens give full access to the account, unlike a read-only
-	// Personal API key, so serving them where anyone who reaches the port can
-	// use them takes a second, explicit flag.
-	if *useHTTP && *unofficial && !*unofficialOverHTTP {
-		fmt.Fprintln(os.Stderr, "--unofficial over --http serves tools backed by your Garmin account sign-in to anyone who "+
-			"can reach the port, since HTTP mode has no authentication. Add --allow-unofficial-over-http if that is what you want.")
+	enableConnect := *unofficial && !*noUnofficial && !*official
+	if *unofficialOverHTTP && (!*useHTTP || !enableConnect || !unofficialSet) {
+		fmt.Fprintln(os.Stderr, "--allow-unofficial-over-http is a legacy flag that needs --http and --unofficial")
 		return 2
+	}
+	if command == "" || command == "serve" || command == "doctor" {
+		if value, ok := os.LookupEnv("GARMIN_MCP_READ_ONLY"); ok {
+			envReadOnly, err := strconv.ParseBool(value)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "GARMIN_MCP_READ_ONLY must be true or false")
+				return 2
+			}
+			*readOnly = *readOnly || envReadOnly
+		}
+	}
+	var httpToken string
+	if *useHTTP {
+		httpToken, err = loadHTTPToken()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		if httpToken == "" && (!loopbackBind(*host) || len(allowedHosts) != 0) {
+			fmt.Fprintln(os.Stderr, "Set GARMIN_MCP_HTTP_TOKEN_FILE for remote HTTP or use the default loopback-only HTTP configuration.")
+			return 2
+		}
 	}
 	switch command {
 	case "", "serve":
 		var opts []server.Option
-		if *unofficial {
+		if enableConnect {
 			connect, err := garmin.NewConnectClient()
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				return 2
 			}
 			opts = append(opts, server.WithUnofficial(connect))
+			if !*readOnly && (!*useHTTP || httpToken != "") {
+				opts = append(opts, server.WithWorkoutWrites())
+			}
 			warnIfNotSignedIn()
 		}
 		if *useHTTP {
-			return serveHTTP(ctx, net.JoinHostPort(*host, strconv.Itoa(*port)), allowedHosts, opts...)
+			return serveHTTP(ctx, net.JoinHostPort(*host, strconv.Itoa(*port)), allowedHosts, httpToken, opts...)
 		}
 		return serve(ctx, opts...)
+	case "doctor":
+		return doctor(ctx, enableConnect, *readOnly)
 	case "auth":
 		switch {
-		case *unofficial && *check:
+		case enableConnect && *check:
 			return checkUnofficial(ctx)
-		case *unofficial:
+		case enableConnect:
 			return signIn(ctx)
 		case *check:
 			return checkKey(ctx)
@@ -213,15 +244,14 @@ func serve(ctx context.Context, opts ...server.Option) int {
 // shutdownGrace is how long in-flight tool calls get after Ctrl-C or SIGTERM.
 const shutdownGrace = 5 * time.Second
 
-func serveHTTP(ctx context.Context, addr string, allowedHosts []string, opts ...server.Option) int {
+func serveHTTP(ctx context.Context, addr string, allowedHosts []string, token string, opts ...server.Option) int {
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Couldn't listen on %s: %v\n", addr, err)
 		return 1
 	}
-	fmt.Fprintf(os.Stderr, "Serving MCP over streamable HTTP at http://%s%s (no authentication; keep it off the public internet)\n",
-		listener.Addr(), server.MCPPath)
-	if err := runHTTP(ctx, listener, server.NewRemote(garmin.NewClient(), buildVersion(), opts...), allowedHosts, shutdownGrace); err != nil {
+	fmt.Fprintf(os.Stderr, "Serving MCP over Streamable HTTP at http://%s%s\n", listener.Addr(), server.MCPPath)
+	if err := runHTTP(ctx, listener, server.NewRemote(garmin.NewClient(), buildVersion(), opts...), allowedHosts, shutdownGrace, token); err != nil {
 		slog.Error("server stopped", "error", err)
 		return 1
 	}
@@ -231,8 +261,8 @@ func serveHTTP(ctx context.Context, addr string, allowedHosts []string, opts ...
 // runHTTP serves until ctx is done. Closing the MCP sessions ends the event
 // streams clients hold open, which Shutdown would otherwise wait on; grace
 // bounds a tool call that never returns, and running it out is a normal stop.
-func runHTTP(ctx context.Context, listener net.Listener, mcpServer *mcp.Server, allowedHosts []string, grace time.Duration) error {
-	httpServer := &http.Server{Handler: server.HTTPHandler(mcpServer, allowedHosts), ReadHeaderTimeout: 10 * time.Second}
+func runHTTP(ctx context.Context, listener net.Listener, mcpServer *mcp.Server, allowedHosts []string, grace time.Duration, token string) error {
+	httpServer := &http.Server{Handler: server.AuthenticatedHTTPHandler(mcpServer, allowedHosts, token), ReadHeaderTimeout: 10 * time.Second}
 	served := make(chan error, 1)
 	go func() { served <- httpServer.Serve(listener) }()
 	select {
@@ -278,7 +308,7 @@ func saveKey(ctx context.Context) int {
 		return 1
 	}
 	if key == "" {
-		fmt.Fprintln(os.Stderr, "No key entered; nothing saved. Run `garmin-mcp auth` in a terminal, or pipe the key in on stdin.")
+		fmt.Fprintln(os.Stderr, "No key entered; nothing saved. Run `garmin-mcp auth --official` in a terminal, or pipe the key in on stdin.")
 		return 1
 	}
 	if _, err := garmin.NewClient(garmin.WithAPIKey(key)).ProfileSettings(ctx); err != nil {
@@ -317,7 +347,7 @@ func cancelledExitCode(ctx context.Context) int {
 }
 
 // readKey masks input at a terminal. Without one (a pipe, or a shell an agent
-// runs) it reads one line from stdin, e.g. `pbpaste | garmin-mcp auth`.
+// runs) it reads one line from stdin, e.g. `pbpaste | garmin-mcp auth --official`.
 func readKey(ctx context.Context) (string, error) {
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {

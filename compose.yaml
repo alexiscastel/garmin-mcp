@@ -1,0 +1,36 @@
+services:
+  garmin-mcp:
+    image: ${GARMIN_MCP_IMAGE:-garmin-mcp:local}
+    pull_policy: never
+    build:
+      context: .
+    restart: unless-stopped
+    command:
+      - serve
+      - --http
+      - --host
+      - 0.0.0.0
+      - --allowed-host
+      - ${GARMIN_MCP_ALLOWED_HOST:-localhost}
+    environment:
+      GARMIN_MCP_READ_ONLY: "${GARMIN_MCP_READ_ONLY:-false}"
+      GARMIN_CONNECT_DOMAIN: ${GARMIN_CONNECT_DOMAIN:-garmin.com}
+      GARMIN_MCP_HTTP_TOKEN_FILE: /run/secrets/garmin-mcp-token
+    ports:
+      - "127.0.0.1:${GARMIN_MCP_PORT:-8491}:8491"
+    volumes:
+      - garmin-state:/data
+      - type: bind
+        source: ./.secrets/mcp-token
+        target: /run/secrets/garmin-mcp-token
+        read_only: true
+        bind:
+          create_host_path: false
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+
+volumes:
+  garmin-state:

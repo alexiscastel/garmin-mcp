@@ -2,15 +2,12 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/re3turn/garmin-mcp/internal/garmin"
 )
 
 // Tools for data the Personal API doesn't have, read from the unofficial
@@ -57,19 +54,23 @@ func (s *Server) addUnofficialTools(server *mcp.Server) {
 	s.addUnofficialHealthTools(server)
 	s.addUnofficialPlanTools(server)
 	s.addUnofficialGearTools(server)
-	addTool(server, &mcp.Tool{
-		Name:        "garmin_preview_workout",
-		InputSchema: json.RawMessage(workoutPreviewSchema),
-		Title:       "Preview structured workout",
-		Description: "Validate a running or cycling workout and preview the payload for the unofficial Garmin Connect workout service. Runs locally without account access or changes.",
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)},
-	}, func(_ context.Context, draft garmin.WorkoutDraft) (any, error) {
-		payload, err := draft.MarshalPayload()
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"payload": payload}, nil
-	})
+	noInputTool(server, "garmin_get_strength_benchmarks", "Read strength benchmarks",
+		"Retrieve available Garmin strength benchmarks for training targets.", s.connect.StrengthBenchmarks)
+	for _, activity := range []struct {
+		name, title, description string
+		read                     func(context.Context, int64) (any, error)
+	}{
+		{"garmin_get_activity_exercise_sets", "Read recorded exercise sets", "Retrieve recorded exercise, reps, and weight information for a strength activity.", s.connect.ActivityExerciseSets},
+		{"garmin_get_activity_splits", "Read recorded activity splits", "Retrieve Garmin Connect split or lap summaries for a recorded activity.", s.connect.ActivitySplits},
+	} {
+		addTool(server, unofficialTool(activity.name, activity.title, activity.description), func(ctx context.Context, in activityInput) (any, error) {
+			return activity.read(ctx, in.ActivityID)
+		})
+	}
+	s.addWorkoutTools(server)
+	if s.workoutWrites {
+		s.addWorkoutWrites(server)
+	}
 }
 
 func unofficialTool(name, title, description string) *mcp.Tool {

@@ -27,7 +27,8 @@ type Server struct {
 	remote bool
 	// connect, when set, adds the tools that read the unofficial Garmin
 	// Connect API.
-	connect *garmin.ConnectClient
+	connect       *garmin.ConnectClient
+	workoutWrites bool
 }
 
 type Option func(*Server)
@@ -36,6 +37,11 @@ type Option func(*Server)
 // for the data the Personal API doesn't have.
 func WithUnofficial(connect *garmin.ConnectClient) Option {
 	return func(s *Server) { s.connect = connect }
+}
+
+// WithWorkoutWrites registers the guarded workout preview and execution tools.
+func WithWorkoutWrites() Option {
+	return func(s *Server) { s.workoutWrites = true }
 }
 
 // New serves every tool, for a local client over stdio.

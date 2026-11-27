@@ -38,6 +38,7 @@ func main() {
 	date := flag.String("date", "", "day to read, YYYY-MM-DD (default: yesterday, which has a full day of data)")
 	out := flag.String("o", filepath.Join("api", "unofficial"), "output directory")
 	only := flag.String("only", "", "record just this tool, such as garmin_get_scheduled_workouts")
+	activityID := flag.Int64("activity-id", 0, "record splits and exercise sets for this activity ID")
 	flag.Parse()
 
 	day := time.Now().AddDate(0, 0, -1)
@@ -49,13 +50,13 @@ func main() {
 		}
 		day = parsed
 	}
-	if err := run(day, *out, *only); err != nil {
+	if err := run(day, *out, *only, *activityID); err != nil {
 		fmt.Fprintln(os.Stderr, "capture-unofficial:", err)
 		os.Exit(1)
 	}
 }
 
-func run(day time.Time, out, only string) error {
+func run(day time.Time, out, only string, activityID int64) error {
 	if err := garmin.CheckConnectSignIn(); err != nil {
 		return err
 	}
@@ -71,7 +72,11 @@ func run(day time.Time, out, only string) error {
 	var failed []string
 	results := map[string]any{}
 	requests := 0
-	for _, item := range captureList(c, day) {
+	captures := captureList(c, day)
+	if activityID > 0 {
+		captures = append(captures, captureActivity(c, activityID)...)
+	}
+	for _, item := range captures {
 		if only != "" && item.name != only {
 			continue
 		}
@@ -158,6 +163,14 @@ func captureList(c *garmin.ConnectClient, day time.Time) []capture {
 		{"garmin_list_workouts", func(ctx context.Context) (any, error) { return c.Workouts(ctx, 0, 20) }},
 		{"garmin_get_devices", c.Devices},
 		{"garmin_get_gear", c.Gear},
+		{"garmin_get_strength_benchmarks", c.StrengthBenchmarks},
+	}
+}
+
+func captureActivity(c *garmin.ConnectClient, id int64) []capture {
+	return []capture{
+		{"garmin_get_activity_exercise_sets", func(ctx context.Context) (any, error) { return c.ActivityExerciseSets(ctx, id) }},
+		{"garmin_get_activity_splits", func(ctx context.Context) (any, error) { return c.ActivitySplits(ctx, id) }},
 	}
 }
 

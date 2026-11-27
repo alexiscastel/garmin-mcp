@@ -167,3 +167,23 @@ func (c *ConnectClient) Gear(ctx context.Context) (any, error) {
 	}
 	return c.Get(ctx, "/gear-service/gear/filterGear", query{}.str("userProfilePk", ids.ProfileID).values())
 }
+
+func (c *ConnectClient) StrengthBenchmarks(ctx context.Context) (any, error) {
+	return c.Get(ctx, "/workout-service/benchmarks", nil)
+}
+
+func (c *ConnectClient) ActivityExerciseSets(ctx context.Context, activityID int64) (any, error) {
+	id, err := positiveID("activity_id", activityID)
+	if err != nil {
+		return nil, err
+	}
+	return c.Get(ctx, "/activity-service/activity/"+id+"/exerciseSets", nil)
+}
+
+func (c *ConnectClient) ActivitySplits(ctx context.Context, activityID int64) (any, error) {
+	id, err := positiveID("activity_id", activityID)
+	if err != nil {
+		return nil, err
+	}
+	return c.Get(ctx, "/activity-service/activity/"+id+"/splits", nil)
+}

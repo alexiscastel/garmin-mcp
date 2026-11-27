@@ -1,6 +1,9 @@
 package server
 
 import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"fmt"
 	"net"
 	"net/http"
@@ -12,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -47,6 +51,14 @@ func ValidateAllowedHost(value string) error {
 // localhost protection is off: it checks only loopback connections, missing a
 // container bound to 0.0.0.0, and can't admit a reverse proxy's hostname.
 func HTTPHandler(server *mcp.Server, extraHosts []string) http.Handler {
+	return AuthenticatedHTTPHandler(server, extraHosts, "")
+}
+
+// AuthenticatedHTTPHandler gates every MCP request with the same bearer token
+// when configured. The liveness endpoint does not access account data.
+func AuthenticatedHTTPHandler(server *mcp.Server, extraHosts []string, token string) http.Handler {
+	digest := sha256.Sum256([]byte(token))
+
 	// Normalize the same way as the Host header, so "[fd00::1]" or "name:443"
 	// still match, and drop empty names: "" would admit an Origin of "null"
 	// and requests without a Host header.
@@ -62,7 +74,22 @@ func HTTPHandler(server *mcp.Server, extraHosts []string) http.Handler {
 		&mcp.StreamableHTTPOptions{DisableLocalhostProtection: true, SessionTimeout: sessionTimeout},
 	)
 	mux := http.NewServeMux()
-	mux.Handle(MCPPath, streamable)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprintln(w, "ok")
+	})
+	var mcpHandler http.Handler = streamable
+	if token != "" {
+		verify := func(_ context.Context, presented string, r *http.Request) (*auth.TokenInfo, error) {
+			d := sha256.Sum256([]byte(presented))
+			if len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare(d[:], digest[:]) != 1 {
+				return nil, auth.ErrInvalidToken
+			}
+			return &auth.TokenInfo{UserID: "local-deployment-operator"}, nil
+		}
+		mcpHandler = auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(mcpHandler)
+	}
+	mux.Handle(MCPPath, mcpHandler)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !isAllowed(hostname(r.Host)) {
 			http.Error(w, "Host not allowed; pass --allowed-host to accept it", http.StatusForbidden)

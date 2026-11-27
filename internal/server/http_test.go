@@ -136,3 +136,44 @@ func TestHTTPServesOnlyTheMCPPath(t *testing.T) {
 		t.Errorf("status = %d, want 404", resp.StatusCode)
 	}
 }
+
+func TestHTTPBearerRequiredOnMCP(t *testing.T) {
+	const token = "a-test-token-with-more-than-thirty-two-characters"
+	ts := httptest.NewServer(AuthenticatedHTTPHandler(NewRemote(nil, "test"), nil, token))
+	defer ts.Close()
+	for _, tc := range []struct {
+		headers []string
+		want    int
+	}{
+		{nil, http.StatusUnauthorized},
+		{[]string{"Bearer wrong"}, http.StatusUnauthorized},
+		{[]string{"Bearer " + token, "Bearer wrong"}, http.StatusUnauthorized},
+		{[]string{"Bearer " + token}, http.StatusOK},
+	} {
+		req, err := http.NewRequest(http.MethodPost, ts.URL+MCPPath, strings.NewReader(initialize))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, value := range tc.headers {
+			req.Header.Add("Authorization", value)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Errorf("status %d, want %d", resp.StatusCode, tc.want)
+		}
+	}
+	resp, err := ts.Client().Get(ts.URL + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("health status %d", resp.StatusCode)
+	}
+}

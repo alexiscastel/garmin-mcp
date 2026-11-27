@@ -59,7 +59,7 @@ func TestEveryUnofficialToolIsCaptured(t *testing.T) {
 	}
 
 	captured := slices.Clone(dependentCaptures)
-	for _, item := range captureList(connect, time.Now()) {
+	for _, item := range append(captureList(connect, time.Now()), captureActivity(connect, 1)...) {
 		name, _, _ := strings.Cut(item.name, ".")
 		if !slices.Contains(captured, name) {
 			captured = append(captured, name)

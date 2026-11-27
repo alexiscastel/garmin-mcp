@@ -17,11 +17,16 @@ import (
 	"github.com/re3turn/garmin-mcp/internal/garmin"
 )
 
-const unofficialToolCount = 23
+const unofficialToolCount = 26
 
 // connectUnofficial is connect with the unofficial tools added, against a fake
 // connectapi that a saved sign-in reaches.
 func connectUnofficial(t *testing.T, remote bool, handle func(w http.ResponseWriter, r *http.Request)) (*mcp.ClientSession, *[]string) {
+	t.Helper()
+	return connectUnofficialWithOptions(t, remote, handle, nil)
+}
+
+func connectUnofficialWithOptions(t *testing.T, remote bool, handle http.HandlerFunc, clientOpts *mcp.ClientOptions, opts ...Option) (*mcp.ClientSession, *[]string) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -51,12 +56,15 @@ func connectUnofficial(t *testing.T, remote bool, handle func(w http.ResponseWri
 	}
 	s := &Server{client: garmin.NewClient(garmin.WithBaseURL(fake.URL)), today: func() time.Time { return testToday },
 		remote: remote, connect: connect}
+	for _, option := range opts {
+		option(s)
+	}
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	ctx := context.Background()
 	if _, err := s.mcpServer("test").Connect(ctx, serverTransport, nil); err != nil {
 		t.Fatal(err)
 	}
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx, clientTransport, nil)
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, clientOpts).Connect(ctx, clientTransport, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,10 +78,10 @@ func TestUnofficialToolsAreAddedOnlyWhenAsked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := 26 + unofficialToolCount + 1; len(list.Tools) != want {
+	if want := 26 + unofficialToolCount + 6; len(list.Tools) != want {
 		t.Errorf("tools = %d, want %d", len(list.Tools), want)
 	}
-	required := map[string]string{"garmin_get_training_plan": "plan_id", "garmin_get_workout": "workout_id"}
+	required := map[string]string{"garmin_get_training_plan": "plan_id", "garmin_get_workout": "workout_id", "garmin_get_activity_exercise_sets": "activity_id", "garmin_get_activity_splits": "activity_id"}
 	unofficial := 0
 	for _, tool := range list.Tools {
 		if !strings.Contains(tool.Description, "Unofficial Garmin Connect API") {
@@ -105,7 +113,7 @@ func TestRemoteServesTheUnofficialTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := 25 + unofficialToolCount + 1; len(list.Tools) != want {
+	if want := 25 + unofficialToolCount + 6; len(list.Tools) != want {
 		t.Errorf("tools = %d, want %d", len(list.Tools), want)
 	}
 }
@@ -116,6 +124,9 @@ func TestUnofficialArgumentsReachGarmin(t *testing.T) {
 		args map[string]any
 		want string
 	}{
+		{"garmin_get_activity_exercise_sets", map[string]any{"activity_id": 100}, "GET /activity-service/activity/100/exerciseSets"},
+		{"garmin_get_activity_splits", map[string]any{"activity_id": 101}, "GET /activity-service/activity/101/splits"},
+		{"garmin_get_strength_benchmarks", nil, "GET /workout-service/benchmarks"},
 		{"garmin_get_training_readiness", nil, "GET /metrics-service/metrics/trainingreadiness/2026-10-31"},
 		{"garmin_get_vo2max", map[string]any{"end": "2026-10-10"}, "GET /metrics-service/metrics/maxmet/daily/2026-10-04/2026-10-10"},
 		{"garmin_get_endurance_score", nil, "aggregation=weekly"},

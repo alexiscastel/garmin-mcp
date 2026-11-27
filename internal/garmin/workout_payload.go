@@ -50,53 +50,87 @@ var workoutKinds = map[string]workoutEnum{
 	"repeat":   {6, "repeat"},
 }
 
+const maxWorkoutSteps = 100
+
 type workoutStepDTO struct {
-	Type        string           `json:"type"`
-	Order       int              `json:"stepOrder"`
-	Kind        map[string]any   `json:"stepType"`
-	Description string           `json:"description,omitempty"`
-	Condition   map[string]any   `json:"endCondition"`
-	Value       *float64         `json:"endConditionValue"`
-	Target      map[string]any   `json:"targetType,omitempty"`
-	Iterations  int              `json:"numberOfIterations,omitempty"`
-	Steps       []workoutStepDTO `json:"workoutSteps,omitempty"`
+	Type              string            `json:"type"`
+	Order             int               `json:"stepOrder"`
+	Kind              map[string]any    `json:"stepType"`
+	Description       string            `json:"description,omitempty"`
+	Condition         map[string]any    `json:"endCondition"`
+	Value             *float64          `json:"endConditionValue"`
+	Target            map[string]any    `json:"targetType,omitempty"`
+	Iterations        int               `json:"numberOfIterations,omitempty"`
+	Steps             []workoutStepDTO  `json:"workoutSteps,omitempty"`
+	Category          string            `json:"category,omitempty"`
+	Exercise          string            `json:"exerciseName,omitempty"`
+	Weight            *float64          `json:"weightValue,omitempty"`
+	WeightUnit        map[string]any    `json:"weightUnit,omitempty"`
+	Stroke            map[string]any    `json:"strokeType,omitempty"`
+	Equipment         map[string]any    `json:"equipmentType,omitempty"`
+	Drill             map[string]any    `json:"drillType,omitempty"`
+	PreferredUnit     map[string]string `json:"preferredEndConditionUnit,omitempty"`
+	SecondaryTarget   map[string]any    `json:"secondaryTargetType,omitempty"`
+	SecondaryValueOne *float64          `json:"secondaryTargetValueOne,omitempty"`
+	SecondaryValueTwo *float64          `json:"secondaryTargetValueTwo,omitempty"`
 }
 
 // MarshalPayload validates the entire draft before returning a Garmin workout
 // service payload. It performs no network or filesystem operations.
 func (draft WorkoutDraft) MarshalPayload() (json.RawMessage, error) {
-	name := strings.TrimSpace(draft.Name)
-	if name == "" || len([]rune(name)) > 100 {
-		return nil, fmt.Errorf("workout name must contain 1 to 100 characters")
-	}
 	sport, ok := workoutSports[draft.Sport]
 	if !ok {
-		return nil, fmt.Errorf("sport must be running or cycling")
+		return nil, fmt.Errorf("unsupported sport %q", draft.Sport)
 	}
 	order := 0
 	steps, err := compileWorkoutSteps(draft.Steps, &order, true)
 	if err != nil {
 		return nil, err
 	}
-	sportType := map[string]any{"sportTypeId": sport.id, "sportTypeKey": sport.key, "displayOrder": sport.id}
-	return json.Marshal(map[string]any{
+	return marshalWorkout(draft.Name, draft.Description, sport, sport.id, steps, nil)
+}
+
+func marshalWorkout(name, description string, sport workoutEnum, displayOrder int, steps []workoutStepDTO, pool *PoolConfig) (json.RawMessage, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len([]rune(name)) > 100 {
+		return nil, fmt.Errorf("workout name must contain 1 to 100 characters")
+	}
+	if len(steps) == 0 || len(steps) > maxWorkoutSteps {
+		return nil, fmt.Errorf("workout must have 1 to %d steps", maxWorkoutSteps)
+	}
+	sportType := map[string]any{"sportTypeId": sport.id, "sportTypeKey": sport.key, "displayOrder": displayOrder}
+	payload := map[string]any{
 		"workoutName": name,
-		"description": draft.Description,
+		"description": description,
 		"sportType":   sportType,
 		"workoutSegments": []any{
 			map[string]any{"segmentOrder": 1, "sportType": sportType, "workoutSteps": steps},
 		},
-	})
+	}
+	if pool != nil {
+		payload["poolLength"] = pool.Length
+		payload["poolLengthUnit"] = map[string]string{"unitKey": pool.Unit}
+	}
+	return json.Marshal(payload)
+}
+
+func executableWorkoutStep(order int, kind workoutEnum, description string, condition map[string]any, value *float64) workoutStepDTO {
+	return workoutStepDTO{
+		Type: "ExecutableStepDTO", Order: order,
+		Kind:        map[string]any{"stepTypeId": kind.id, "stepTypeKey": kind.key},
+		Description: description, Condition: condition, Value: value,
+		Target: map[string]any{"workoutTargetTypeId": 1, "workoutTargetTypeKey": "no.target"},
+	}
 }
 
 func compileWorkoutSteps(steps []WorkoutStep, order *int, allowRepeat bool) ([]workoutStepDTO, error) {
-	if len(steps) == 0 || len(steps) > 100 {
+	if len(steps) == 0 || len(steps) > maxWorkoutSteps {
 		return nil, fmt.Errorf("a workout or repeat block must have 1 to 100 steps")
 	}
 	result := make([]workoutStepDTO, 0, len(steps))
 	for _, step := range steps {
 		*order += 1
-		if *order > 100 {
+		if *order > maxWorkoutSteps {
 			return nil, fmt.Errorf("a workout may contain at most 100 steps including repeat blocks")
 		}
 		payload, err := compileWorkoutStep(step, order, allowRepeat)
@@ -140,11 +174,7 @@ func compileWorkoutStep(step WorkoutStep, order *int, allowRepeat bool) (workout
 	if err != nil {
 		return workoutStepDTO{}, fmt.Errorf("step %d: %w", *order, err)
 	}
-	payload.Type = "ExecutableStepDTO"
-	payload.Condition = condition
-	payload.Value = value
-	payload.Target = map[string]any{"workoutTargetTypeId": 1, "workoutTargetTypeKey": "no.target"}
-	return payload, nil
+	return executableWorkoutStep(*order, kind, step.Description, condition, value), nil
 }
 
 func workoutCondition(id int, key string) map[string]any {

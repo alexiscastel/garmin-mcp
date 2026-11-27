@@ -284,3 +284,29 @@ go run ./tools/capture-unofficial/   # -date YYYY-MM-DD, default yesterday
 
 [MIT](LICENSE). Garmin and Garmin Connect are trademarks of Garmin Ltd. or its subsidiaries.
 This project is not affiliated with or endorsed by Garmin.
+
+## Structured workout preview
+
+With `serve --unofficial`, use `garmin_preview_workout` to validate a running
+or cycling workout locally. For example, ask “Preview a ten-minute running
+warm-up followed by four one-mile intervals with two minutes of recovery.”
+The tool returns the proposed Garmin Connect payload without contacting Garmin.
+
+```json
+{
+  "name": "Mile repeats",
+  "sport": "running",
+  "steps": [
+    {"kind": "warmup", "duration": {"unit": "minutes", "value": 10}},
+    {"kind": "repeat", "iterations": 4, "steps": [
+      {"kind": "interval", "duration": {"unit": "miles", "value": 1}},
+      {"kind": "recovery", "duration": {"unit": "minutes", "value": 2}}
+    ]},
+    {"kind": "cooldown", "duration": {"unit": "open"}}
+  ]
+}
+```
+
+The `open` duration uses the lap button. Nested repeats are rejected. See
+[Capabilities](CAPABILITIES.md) for the implementation and verification status
+and [Architecture](ARCHITECTURE.md) for the authentication and tool structure.

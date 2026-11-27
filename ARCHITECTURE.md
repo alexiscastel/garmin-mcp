@@ -1,11 +1,13 @@
 # Architecture
 
-The Personal API client uses an API key and its own token flow. The unofficial Garmin Connect client uses the regional Garmin account sign-in, supports MFA, and refreshes its separately stored session tokens. The CLI registers the unofficial tools only with `--unofficial`. Stdio and Streamable HTTP use the same MCP tool registration, with local file download available over stdio.
+The Personal API client obtains a token using an optional API key. The separate Garmin Connect client uses account sign-in, MFA where offered, and sealed tokens. The server registers both clients' tools by default. Local previews use no credentials or network.
 
-`garmin_preview_workout` shares that opt-in and runs entirely inside the server. Its bounded MCP schema permits executable steps and one level of repeats. The Go validator canonicalizes time to seconds and distance to meters, then emits the unofficial workout service DTO. The preview does not load credentials or call Garmin. Unit and MCP transport tests exercise conversion, validation, and delivery to a calling client.
+The workout builders map typed drafts to a shared Garmin workout envelope. Running and cycling use bounded repeat groups. Strength expands each set with its own load, end condition, and notes. Pool swimming expands repetitions and inserts fixed rests. The pool preserves the supplied unit, while wire distance is in meters. Target and sport fields are based on the reference implementations.
 
-## Proposed write path
+The staging tools bind an exact payload to an account and MCP session. They issue a five-minute confirmation. The execution tool requests client form elicitation. Older MCP versions send a server-to-client request. Multi-round-trip calls echo a second server-generated approval state. The MCP client must present the request to a human and convey the decision.
 
-Before enabling workout mutations, persist an account-scoped operation record and bind a short-lived, single-use confirmation ID to the canonical payload. Use a trusted client approval interaction before atomically claiming that record. An ambiguous response must leave a durable record and trigger reconciliation through Garmin reads before another send. Audit state transitions without collecting tokens or raw workout content. Account identity and outbound mutations must use the same authenticated Garmin session.
+A workout write resolves the Garmin account with the same token used for the POST. The journal key includes the account and validated operation. An exclusive synced record claims the attempt before dispatch. Records include the operation type, timestamps, Garmin IDs, and status. They omit credentials and raw workout details. The process rate-limits approved writes, stops at redirects, and sends a mutation at most once per journaled operation.
 
-Require explicit per-category write grants before exposing mutation tools. Existing Streamable HTTP runs without built-in authentication. Remote write support requires validated MCP caller authentication and an approval flow supported by the target client. Keep the mutation path separate from the Personal API client and preserve the read-only defaults.
+A later attempt can reconcile ambiguous outcomes. Creation looks for a deterministic marker appended to the workout's description. Scheduling checks dated records for the library ID and reports a separate schedule entry ID. Unreconciled operations stay held.
+
+Non-loopback HTTP requires bearer authentication. Remote write handlers check the authenticated request context. Stdio runs under the invoking OS user. `--read-only` removes mutation tools. ChatGPT OAuth connections require a separately configured gateway.
